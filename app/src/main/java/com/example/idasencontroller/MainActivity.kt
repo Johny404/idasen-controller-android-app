@@ -12,6 +12,7 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.edit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,10 +21,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -51,6 +55,15 @@ class MainActivity : ComponentActivity() {
         manager.adapter
     }
 
+    private val prefs by lazy {
+        getSharedPreferences("idasen_prefs", MODE_PRIVATE)
+    }
+
+    // NOTE: must not be initialized here — the Activity is not attached yet at
+    // construction time, so the context is null. Loaded in onCreate instead.
+    private var selectedDevice by mutableStateOf<BleDevice?>(null)
+    private var heightMm by mutableIntStateOf(0)
+
     private val permissionLauncher =
         registerForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts
@@ -68,13 +81,32 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        selectedDevice = prefs.getString(KEY_DEVICE_NAME, null)
+            ?.let { name ->
+                prefs.getString(KEY_DEVICE_ADDRESS, null)
+                    ?.let { BleDevice(name = name, address = it) }
+            }
+        heightMm = prefs.getInt(KEY_HEIGHT_MM, 0)
+
         setContent {
             IdasenControllerTheme {
                 DeviceListScreen(
                     devices = devices,
                     logs = logs,
+                    isScanning = isScanning,
+                    selectedDevice = selectedDevice,
+                    heightMm = heightMm,
+                    onHeightChanged = { mm ->
+                        heightMm = mm
+                        prefs.edit { putInt(KEY_HEIGHT_MM, mm) }
+                    },
                     onScanClick = ::requestPermissionsAndScan,
                     onDeviceSelected = { device ->
+                        selectedDevice = device
+                        prefs.edit {
+                            putString(KEY_DEVICE_NAME, device.name)
+                            putString(KEY_DEVICE_ADDRESS, device.address)
+                        }
                         log("Selected ${device.name}, address ${device.address}")
                         // Use device.address here
                     }
@@ -142,6 +174,7 @@ class MainActivity : ComponentActivity() {
                 else -> "Unknown scan error"
             }
 
+            isScanning = false
             log("Scan failed: $reason (code $errorCode)")
         }
     }
@@ -159,12 +192,15 @@ class MainActivity : ComponentActivity() {
 
         try {
             scanner.startScan(scanCallback)
+            isScanning = true
             Handler(Looper.getMainLooper()).postDelayed({
                 try {
                     log("Scan stopped")
                     scanner.stopScan(scanCallback)
                 } catch (e: SecurityException) {
                     android.util.Log.e("BLE", "Permission missing while stopping scan", e)
+                } finally {
+                    isScanning = false
                 }
             }, 10_000)
         } catch (e: SecurityException) {
@@ -173,6 +209,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private val logs = mutableStateListOf<String>()
+
+    private var isScanning by mutableStateOf(false)
+
+    companion object {
+        private const val KEY_DEVICE_NAME = "last_device_name"
+        private const val KEY_DEVICE_ADDRESS = "last_device_address"
+        private const val KEY_HEIGHT_MM = "height_mm"
+
+        // IDASEN desk height limits
+        const val MIN_HEIGHT_MM = 650
+        const val MAX_HEIGHT_MM = 1250
+    }
 
     private fun log(message: String) {
         runOnUiThread {
@@ -192,11 +240,14 @@ class MainActivity : ComponentActivity() {
 fun DeviceListScreen(
     devices: List<BleDevice>,
     logs: List<String>,
+    isScanning: Boolean,
+    selectedDevice: BleDevice?,
+    heightMm: Int,
+    onHeightChanged: (Int) -> Unit,
     onScanClick: () -> Unit,
     onDeviceSelected: (BleDevice) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
-    var selectedDevice by remember { mutableStateOf<BleDevice?>(null) }
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -204,8 +255,25 @@ fun DeviceListScreen(
                 .padding(padding)
                 .padding(16.dp)
         ) {
-            Button(onClick = onScanClick) {
-                Text("Scan for devices")
+            Row(
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = onScanClick,
+                    enabled = !isScanning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (isScanning) "Scanning..." else "Scan for devices")
+                }
+
+                if (isScanning) {
+                    Spacer(Modifier.width(12.dp))
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
             }
 
             Text("Devices", style = MaterialTheme.typography.titleMedium)
@@ -248,7 +316,6 @@ fun DeviceListScreen(
                                     }
                                 },
                                 onClick = {
-                                    selectedDevice = device
                                     onDeviceSelected(device)
                                     expanded = false
                                 }
@@ -261,12 +328,56 @@ fun DeviceListScreen(
                 Text("${devices.size} found")
             }
 
+            Spacer(Modifier.height(12.dp))
+
+            val heightError = heightMm != 0 &&
+                (heightMm < MainActivity.MIN_HEIGHT_MM || heightMm > MainActivity.MAX_HEIGHT_MM)
+
+            OutlinedTextField(
+                value = if (heightMm > 0) heightMm.toString() else "",
+                onValueChange = { input ->
+                    val digits = input.filter { it.isDigit() }.take(4)
+                    val parsed = digits.toIntOrNull() ?: 0
+                    // Ignore keystrokes that would push the value above the max limit,
+                    // so an out-of-range maximum can never be entered.
+                    if (parsed <= MainActivity.MAX_HEIGHT_MM) {
+                        onHeightChanged(parsed)
+                    }
+                },
+                label = { Text("Height (mm)") },
+                placeholder = { Text("${MainActivity.MIN_HEIGHT_MM}–${MainActivity.MAX_HEIGHT_MM}") },
+                singleLine = true,
+                isError = heightError,
+                supportingText = {
+                    if (heightError) {
+                        Text(
+                            "Must be between ${MainActivity.MIN_HEIGHT_MM} and " +
+                                "${MainActivity.MAX_HEIGHT_MM} mm"
+                        )
+                    }
+                },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.weight(1f))
+
             Text("Terminal", style = MaterialTheme.typography.titleMedium)
 
+            val listState = rememberLazyListState()
+            LaunchedEffect(logs.size) {
+                if (logs.isNotEmpty()) {
+                    listState.animateScrollToItem(logs.size - 1)
+                }
+            }
+
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(180.dp)
+                    .weight(1f)
                     .background(Color(0xFF111111))
                     .padding(8.dp)
             ) {
