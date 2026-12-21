@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val prefs by lazy {
-        getSharedPreferences("idasen_prefs", MODE_PRIVATE)
+        getSharedPreferences(Constants.PREFS_NAME, MODE_PRIVATE)
     }
 
     // NOTE: must not be initialized here — the Activity is not attached yet at
@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity() {
     private var isMoving by mutableStateOf(false)
     private var linakDesk: LinakDesk? = null
 
+    /** Whether a scan should start once Bluetooth permissions are granted. */
+    private var scanAfterPermissions = false
+
     private val permissionLauncher =
         registerForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts
@@ -87,7 +90,9 @@ class MainActivity : ComponentActivity() {
         ) { results ->
             if (results.values.all { it }) {
                 log("Permissions granted")
-                startBleScan()
+                if (scanAfterPermissions) {
+                    startBleScan()
+                }
             } else {
                 log("Permission denied")
             }
@@ -97,12 +102,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        selectedDevice = prefs.getString(KEY_DEVICE_NAME, null)
+        selectedDevice = prefs.getString(Constants.KEY_DEVICE_NAME, null)
             ?.let { name ->
-                prefs.getString(KEY_DEVICE_ADDRESS, null)
+                prefs.getString(Constants.KEY_DEVICE_ADDRESS, null)
                     ?.let { BleDevice(name = name, address = it) }
             }
-        heightMm = prefs.getInt(KEY_HEIGHT_MM, 0)
+        heightMm = prefs.getInt(Constants.KEY_HEIGHT_MM, 0)
         loadPresets()
 
         setContent {
@@ -115,7 +120,7 @@ class MainActivity : ComponentActivity() {
                     heightMm = heightMm,
                     onHeightChanged = { mm ->
                         heightMm = mm
-                        prefs.edit { putInt(KEY_HEIGHT_MM, mm) }
+                        prefs.edit { putInt(Constants.KEY_HEIGHT_MM, mm) }
                     },
                     presets = presets,
                     onSavePreset = ::savePreset,
@@ -132,8 +137,8 @@ class MainActivity : ComponentActivity() {
                         }
                         selectedDevice = device
                         prefs.edit {
-                            putString(KEY_DEVICE_NAME, device.name)
-                            putString(KEY_DEVICE_ADDRESS, device.address)
+                            putString(Constants.KEY_DEVICE_NAME, device.name)
+                            putString(Constants.KEY_DEVICE_ADDRESS, device.address)
                         }
                         log("Selected ${device.name}, address ${device.address}")
                         // Use device.address here
@@ -142,7 +147,12 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        requestPermissionsAndScan()
+        if (selectedDevice == null) {
+            requestPermissionsAndScan()
+        } else {
+            log("Using saved device: ${selectedDevice?.name}")
+            requestPermissionsOnly()
+        }
     }
 
     override fun onDestroy() {
@@ -183,7 +193,7 @@ class MainActivity : ComponentActivity() {
             log("Move to: no device selected")
             return
         }
-        if (heightMm !in MIN_HEIGHT_MM..MAX_HEIGHT_MM) {
+        if (heightMm !in Constants.MIN_HEIGHT_MM..Constants.MAX_HEIGHT_MM) {
             log("Move to: invalid height $heightMm mm")
             return
         }
@@ -203,7 +213,23 @@ class MainActivity : ComponentActivity() {
     }
 
 
+    /** Requests Bluetooth permissions, then scans (used by the Scan button). */
     private fun requestPermissionsAndScan() {
+        scanAfterPermissions = true
+        requestPermissions()
+    }
+
+    /**
+     * Requests Bluetooth permissions without scanning — used at startup when
+     * a device is already selected, so BLUETOOTH_CONNECT is granted for a
+     * later desk connection without an unnecessary scan.
+     */
+    private fun requestPermissionsOnly() {
+        scanAfterPermissions = false
+        requestPermissions()
+    }
+
+    private fun requestPermissions() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             log("Requesting Bluetooth permissions")
             val required = arrayOf(
@@ -220,7 +246,9 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        startBleScan()
+        if (scanAfterPermissions) {
+            startBleScan()
+        }
     }
 
     private val scanCallback = object : ScanCallback() {
@@ -287,7 +315,7 @@ class MainActivity : ComponentActivity() {
                 } finally {
                     isScanning = false
                 }
-            }, 10_000)
+            }, Constants.SCAN_TIMEOUT_MS)
         } catch (e: SecurityException) {
             android.util.Log.e("BLE", "Bluetooth scan permission is missing", e)
         }
@@ -297,20 +325,9 @@ class MainActivity : ComponentActivity() {
 
     private var isScanning by mutableStateOf(false)
 
-    companion object {
-        private const val KEY_DEVICE_NAME = "last_device_name"
-        private const val KEY_DEVICE_ADDRESS = "last_device_address"
-        private const val KEY_HEIGHT_MM = "height_mm"
-        private const val KEY_PRESETS = "presets"
-
-        // IDASEN desk height limits
-        const val MIN_HEIGHT_MM = 650
-        const val MAX_HEIGHT_MM = 1250
-    }
-
     private fun loadPresets() {
         runCatching {
-            val json = org.json.JSONArray(prefs.getString(KEY_PRESETS, "[]"))
+            val json = org.json.JSONArray(prefs.getString(Constants.KEY_PRESETS, "[]"))
             for (i in 0 until json.length()) {
                 val obj = json.getJSONObject(i)
                 presets.add(
@@ -334,7 +351,7 @@ class MainActivity : ComponentActivity() {
                     .put("height", preset.heightMm)
             )
         }
-        prefs.edit { putString(KEY_PRESETS, json.toString()) }
+        prefs.edit { putString(Constants.KEY_PRESETS, json.toString()) }
     }
 
     private fun savePreset(name: String, heightMm: Int) {
@@ -353,7 +370,7 @@ class MainActivity : ComponentActivity() {
 
     private fun selectPreset(preset: HeightPreset) {
         heightMm = preset.heightMm
-        prefs.edit { putInt(KEY_HEIGHT_MM, preset.heightMm) }
+        prefs.edit { putInt(Constants.KEY_HEIGHT_MM, preset.heightMm) }
         log("Selected preset '${preset.name}' (${preset.heightMm}mm)")
         // TODO: move the connected desk to preset.heightMm via LinakDesk.moveTo()
     }
@@ -372,7 +389,7 @@ class MainActivity : ComponentActivity() {
             ).format(java.util.Date())
 
             logs.add("[$time] $message")
-            if (logs.size > 200) logs.removeAt(0)
+            if (logs.size > Constants.MAX_LOG_ENTRIES) logs.removeAt(0)
         }
     }
 }
@@ -481,8 +498,8 @@ fun DeviceListScreen(
             Spacer(Modifier.height(12.dp))
 
             val heightError = heightMm != 0 &&
-                (heightMm < MainActivity.MIN_HEIGHT_MM || heightMm > MainActivity.MAX_HEIGHT_MM)
-            val heightValid = heightMm in MainActivity.MIN_HEIGHT_MM..MainActivity.MAX_HEIGHT_MM
+                (heightMm < Constants.MIN_HEIGHT_MM || heightMm > Constants.MAX_HEIGHT_MM)
+            val heightValid = heightMm in Constants.MIN_HEIGHT_MM..Constants.MAX_HEIGHT_MM
 
             Row(
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -495,19 +512,19 @@ fun DeviceListScreen(
                         val parsed = digits.toIntOrNull() ?: 0
                         // Ignore keystrokes that would push the value above the max limit,
                         // so an out-of-range maximum can never be entered.
-                        if (parsed <= MainActivity.MAX_HEIGHT_MM) {
+                        if (parsed <= Constants.MAX_HEIGHT_MM) {
                             onHeightChanged(parsed)
                         }
                     },
                     label = { Text("Height (mm)") },
-                    placeholder = { Text("${MainActivity.MIN_HEIGHT_MM}–${MainActivity.MAX_HEIGHT_MM}") },
+                    placeholder = { Text("${Constants.MIN_HEIGHT_MM}–${Constants.MAX_HEIGHT_MM}") },
                     singleLine = true,
                     isError = heightError,
                     supportingText = {
                         if (heightError) {
                             Text(
-                                "Must be between ${MainActivity.MIN_HEIGHT_MM} and " +
-                                    "${MainActivity.MAX_HEIGHT_MM} mm"
+                                "Must be between ${Constants.MIN_HEIGHT_MM} and " +
+                                    "${Constants.MAX_HEIGHT_MM} mm"
                             )
                         }
                     },
