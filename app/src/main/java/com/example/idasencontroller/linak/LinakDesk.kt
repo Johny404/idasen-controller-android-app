@@ -244,10 +244,7 @@ class LinakDesk(
 
         // Base height from controller or from the desk
         if (baseHeightMm == null) {
-            val resp = dpgReadCommand(g, LinakProtocol.DPG_CMD_BASE_OFFSET)
-            if (resp != null && resp.size >= 3) {
-                baseHeight = (LinakProtocol.decodeUInt16(resp, 1) / 10.0).roundToInt()
-            }
+            baseHeight = resolveBaseHeight(g)
         } else {
             baseHeight = baseHeightMm
         }
@@ -257,6 +254,20 @@ class LinakDesk(
     private fun requireGatt(): BluetoothGatt {
         val g = gatt ?: throw IllegalStateException("Not connected")
         return g
+    }
+
+    /**
+     * Reads the base height from the desk (DPG base offset command) in mm.
+     * The desk reports its height relative to this base, so the conversion
+     * between human mm values and internal 10ths-of-mm values must use it.
+     */
+    private suspend fun resolveBaseHeight(g: BluetoothGatt): Int {
+        val resp = dpgReadCommand(g, LinakProtocol.DPG_CMD_BASE_OFFSET)
+        return if (resp != null && resp.size >= 3) {
+            (LinakProtocol.decodeUInt16(resp, 1) / 10.0).roundToInt()
+        } else {
+            baseHeight
+        }
     }
 
     private suspend fun dpgReadCommand(g: BluetoothGatt, command: Int): ByteArray? {
@@ -342,7 +353,9 @@ class LinakDesk(
         val char = referenceOutput ?: throw IllegalStateException("Reference Output unavailable")
         val data = readCharacteristic(g, char) ?: throw IllegalStateException("Read failed")
         val (height, speed) = LinakProtocol.decodeHeightSpeed(data)
-        height.baseHeight = baseHeight
+        // The desk reports height relative to its base position; the reported
+        // base height must be used for the human conversion, not a stale one.
+        height.baseHeight = resolveBaseHeight(g)
         height to speed
     }
 
@@ -356,8 +369,7 @@ class LinakDesk(
         val char = referenceInput ?: throw IllegalStateException("Reference Input unavailable")
 
         val initial = getHeightSpeed().getOrThrow().first
-        initial.baseHeight = this.baseHeight
-        val targetValue = Height.fromHuman(targetHeightMm, baseHeight).value
+        val targetValue = Height.fromHuman(targetHeightMm, initial.baseHeight).value
         if (initial.value == targetValue) return@runCatching
 
         wakeup().getOrThrow()
