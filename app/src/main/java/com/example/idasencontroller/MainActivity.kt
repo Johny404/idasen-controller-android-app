@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
                     onDeletePreset = ::deletePreset,
                     isMoving = isMoving,
                     onMoveToClick = ::moveToHeight,
+                    onMoveCancelClick = ::cancelMoving,
                     onScanClick = ::requestPermissionsAndScan,
                     onCancelScanClick = ::cancelScan,
                     onDeviceSelected = { device ->
@@ -154,6 +155,15 @@ class MainActivity : ComponentActivity() {
         linakDesk = desk
         log("Connected to ${selected.name}")
         return desk
+    }
+
+    /** Cancels the current moving action. */
+    private fun cancelMoving() {
+        lifecycleScope.launch {
+            log("Cancelling move")
+            linakDesk?.stop()
+            isMoving = false
+        }
     }
 
     /** Moves the connected desk to the current height value. */

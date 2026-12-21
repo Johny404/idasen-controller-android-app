@@ -61,6 +61,7 @@ fun DeviceListScreen(
     onDeletePreset: (HeightPreset) -> Unit,
     isMoving: Boolean,
     onMoveToClick: () -> Unit,
+    onMoveCancelClick: () -> Unit,
     onScanClick: () -> Unit,
     onCancelScanClick: () -> Unit,
     onDeviceSelected: (BleDevice) -> Unit
@@ -68,6 +69,7 @@ fun DeviceListScreen(
     var expanded by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
     var presetToDelete by remember { mutableStateOf<HeightPreset?>(null) }
+    var showMoveCancelConfirmation by remember { mutableStateOf(false) }
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -191,10 +193,16 @@ fun DeviceListScreen(
                 Spacer(Modifier.width(8.dp))
 
                 Button(
-                    onClick = onMoveToClick,
-                    enabled = selectedDevice != null && heightValid && !isMoving
+                    onClick = {
+                        if (isMoving) {
+                            showMoveCancelConfirmation = true
+                        } else {
+                            onMoveToClick()
+                        }
+                    },
+                    enabled = selectedDevice != null && (heightValid || isMoving)
                 ) {
-                    Text(if (isMoving) "Moving..." else "Move to")
+                    Text(if (isMoving) "Cancel" else "Move to")
                 }
             }
 
@@ -255,6 +263,32 @@ fun DeviceListScreen(
                         )
                     }
                 }
+            }
+
+            // Confirmation modal so the moving action is not cancelled accidentally
+            if (showMoveCancelConfirmation) {
+                AlertDialog(
+                    onDismissRequest = { showMoveCancelConfirmation = false },
+                    title = { Text("Cancel moving?") },
+                    text = {
+                        Text("Are you sure you want to cancel the current moving action?")
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                onMoveCancelClick()
+                                showMoveCancelConfirmation = false
+                            }
+                        ) {
+                            Text("Cancel")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showMoveCancelConfirmation = false }) {
+                            Text("Go back")
+                        }
+                    }
+                )
             }
 
             // Confirmation modal so presets are not deleted accidentally
