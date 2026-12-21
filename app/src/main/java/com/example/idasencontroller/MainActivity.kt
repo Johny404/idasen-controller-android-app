@@ -157,13 +157,26 @@ class MainActivity : ComponentActivity() {
         return desk
     }
 
+    /** Job for the current moveTo operation, used for cancellation. */
+    private var moveJob: kotlinx.coroutines.Job? = null
+
     /** Cancels the current moving action. */
     private fun cancelMoving() {
+        log("Cancelling move")
+        moveJob?.cancel()
+        moveJob = null
         lifecycleScope.launch {
-            log("Cancelling move")
             linakDesk?.stop()
-            isMoving = false
+            disconnectDesk()
         }
+        isMoving = false
+    }
+
+    /** Disconnects from the desk to free the Bluetooth connection. */
+    private fun disconnectDesk() {
+        linakDesk?.disconnect()
+        linakDesk = null
+        log("Disconnected from desk")
     }
 
     /** Moves the connected desk to the current height value. */
@@ -177,17 +190,21 @@ class MainActivity : ComponentActivity() {
             log("Move to: invalid height $heightMm mm")
             return
         }
-        lifecycleScope.launch {
+        moveJob?.cancel()
+        moveJob = lifecycleScope.launch {
             isMoving = true
             try {
                 val desk = ensureDesk()
                 desk.moveTo(heightMm)
                     .onSuccess { log("Moved to ${heightMm}mm") }
                     .onFailure { log("Move failed: ${it.message}") }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                log("Move cancelled")
             } catch (e: Exception) {
                 log("Move failed: ${e.message}")
             } finally {
                 isMoving = false
+                disconnectDesk()
             }
         }
     }
