@@ -83,6 +83,9 @@ class MainActivity : ComponentActivity() {
     /** Whether a scan should start once Bluetooth permissions are granted. */
     private var scanAfterPermissions = false
 
+    private val scanTimeoutHandler = Handler(Looper.getMainLooper())
+    private var scanStopRunnable: Runnable? = null
+
     private val permissionLauncher =
         registerForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts
@@ -129,6 +132,7 @@ class MainActivity : ComponentActivity() {
                     isMoving = isMoving,
                     onMoveToClick = ::moveToHeight,
                     onScanClick = ::requestPermissionsAndScan,
+                    onCancelScanClick = ::cancelScan,
                     onDeviceSelected = { device ->
                         if (selectedDevice?.address != device.address) {
                             // Switching desks: drop the old connection
@@ -287,6 +291,7 @@ class MainActivity : ComponentActivity() {
                 else -> "Unknown scan error"
             }
 
+            clearScanTimeout()
             isScanning = false
             log("Scan failed: $reason (code $errorCode)")
         }
@@ -306,7 +311,7 @@ class MainActivity : ComponentActivity() {
         try {
             scanner.startScan(scanCallback)
             isScanning = true
-            Handler(Looper.getMainLooper()).postDelayed({
+            val stopRunnable = Runnable {
                 try {
                     log("Scan stopped")
                     scanner.stopScan(scanCallback)
@@ -315,10 +320,30 @@ class MainActivity : ComponentActivity() {
                 } finally {
                     isScanning = false
                 }
-            }, Constants.SCAN_TIMEOUT_MS)
+            }
+            scanStopRunnable = stopRunnable
+            scanTimeoutHandler.postDelayed(stopRunnable, Constants.SCAN_TIMEOUT_MS)
         } catch (e: SecurityException) {
             android.util.Log.e("BLE", "Bluetooth scan permission is missing", e)
         }
+    }
+
+    /** Stops an in-progress scan early (cancel button on the scan control). */
+    private fun cancelScan() {
+        if (!isScanning) return
+        clearScanTimeout()
+        try {
+            bluetoothAdapter.bluetoothLeScanner?.stopScan(scanCallback)
+        } catch (e: SecurityException) {
+            android.util.Log.e("BLE", "Permission missing while cancelling scan", e)
+        }
+        isScanning = false
+        log("Scan cancelled")
+    }
+
+    private fun clearScanTimeout() {
+        scanStopRunnable?.let { scanTimeoutHandler.removeCallbacks(it) }
+        scanStopRunnable = null
     }
 
     private val logs = mutableStateListOf<String>()
@@ -410,6 +435,7 @@ fun DeviceListScreen(
     isMoving: Boolean,
     onMoveToClick: () -> Unit,
     onScanClick: () -> Unit,
+    onCancelScanClick: () -> Unit,
     onDeviceSelected: (BleDevice) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -427,11 +453,12 @@ fun DeviceListScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Button(
-                    onClick = onScanClick,
-                    enabled = !isScanning,
+                    onClick = {
+                        if (isScanning) onCancelScanClick() else onScanClick()
+                    },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (isScanning) "Scanning..." else "Scan for devices")
+                    Text(if (isScanning) "Cancel scan" else "Scan for devices")
                 }
 
                 if (isScanning) {
