@@ -279,15 +279,22 @@ class LinakDesk(
      */
     private suspend fun resolveBaseHeight(g: BluetoothGatt): Int {
         val resp = dpgReadCommand(g, LinakProtocol.DPG_CMD_BASE_OFFSET)
-        // The response layout is: byte0 = 0x01 (valid marker), byte1 = low
-        // byte of the base offset in 10ths of mm, byte2 = high byte.
+        // The DPG response includes a header byte (0x01) that must be
+        // stripped before decoding the base offset value.
         // Python: struct.unpack("<H", resp[1:])[0] / 10
-        // A zero/invalid response means the desk does not report its base
-        // offset, so fall back to the app's minimum height (650mm).
-        if (resp == null || resp.size < 3 || LinakProtocol.decodeUInt16(resp, 1) == 0) {
+        // The resp from dpgCommand already has the header stripped
+        // (see dpgCommand), so decode directly from offset 0.
+        // However, the Python code uses resp[1:], which means it skips
+        // the first byte of the stripped response. So we need to decode
+        // from offset 1 in the stripped response.
+        if (resp == null || resp.size < 3) {
             return Constants.DESK_BASE_HEIGHT_FALLBACK_MM
         }
-        return (LinakProtocol.decodeUInt16(resp, 1) / 10.0).roundToInt()
+        val raw = LinakProtocol.decodeUInt16(resp, 1)
+        if (raw == 0) {
+            return Constants.DESK_BASE_HEIGHT_FALLBACK_MM
+        }
+        return (raw / 10.0).roundToInt()
     }
 
     /**
@@ -314,7 +321,13 @@ class LinakDesk(
             pendingDpgNotify.remove(char.uuid)
             return null
         }
-        return withTimeout(10_000) { deferred.await() }
+        val response = withTimeout(10_000) { deferred.await() }
+        // Validate the response header and strip it, mirroring the Python
+        // reference (DPGService.dpg_command): data[0] == 0x01, return data[2:].
+        if (response == null || response.isEmpty() || response[0].toInt() != 0x01) {
+            return null
+        }
+        return if (response.size >= 3) response.copyOfRange(2, response.size) else null
     }
 
     private suspend fun dpgReadCommand(g: BluetoothGatt, command: Int): ByteArray? =
