@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import com.example.idasencontroller.Constants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,7 +40,11 @@ import kotlin.math.roundToInt
 class LinakDesk(
     private val device: BluetoothDevice,
     private val context: Context,
-    /** Explicit base height in mm; when null it is read from the desk. */
+    /**
+     * Explicit base height in mm (floor-referenced lowest desk position).
+     * When null it is read from the desk; if the desk does not report a
+     * valid base offset, [Constants.DESK_BASE_HEIGHT_MM] is used.
+     */
     private val baseHeightMm: Int? = null,
     private val moveCommandPeriodMs: Long = LinakProtocol.DEFAULT_MOVE_COMMAND_PERIOD_MS,
     private val onLog: (String) -> Unit = {},
@@ -56,8 +61,8 @@ class LinakDesk(
     private var referenceOutput: BluetoothGattCharacteristic? = null
     private var dpg: BluetoothGattCharacteristic? = null
 
-    /** Resolved base height in mm (desk height at lowest position). */
-    var baseHeight: Int = baseHeightMm ?: 0
+    /** Resolved base height in mm (floor-referenced lowest desk position). */
+    var baseHeight: Int = baseHeightMm ?: Constants.DESK_BASE_HEIGHT_FALLBACK_MM
         private set
 
     var capabilities: DeskCapabilities? = null
@@ -71,6 +76,9 @@ class LinakDesk(
     private val pendingConnection = kotlinx.coroutines.CompletableDeferred<Unit>()
     private val pendingDiscovery = kotlinx.coroutines.CompletableDeferred<Unit>()
     private val pendingNotifySetup = mutableMapOf<UUID, kotlinx.coroutines.CompletableDeferred<Boolean>>()
+
+    // DPG notification responses, keyed so the read command can await them.
+    private val pendingDpgNotify = mutableMapOf<UUID, kotlinx.coroutines.CompletableDeferred<ByteArray?>>()
 
     private val clientCharacteristicConfigUuid: UUID =
         UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -155,10 +163,16 @@ class LinakDesk(
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            if (characteristic.uuid == LinakProtocol.CHAR_REFERENCE_OUTPUT && value.size >= 4) {
-                val (height, speed) = LinakProtocol.decodeHeightSpeed(value)
-                height.baseHeight = this@LinakDesk.baseHeight
-                onHeightSpeed(height, speed)
+            when {
+                // DPG responses arrive as notifications (see dpgCommand).
+                characteristic.uuid == LinakProtocol.CHAR_DPG -> {
+                    pendingDpgNotify.remove(characteristic.uuid)?.complete(value)
+                }
+                characteristic.uuid == LinakProtocol.CHAR_REFERENCE_OUTPUT && value.size >= 4 -> {
+                    val (height, speed) = LinakProtocol.decodeHeightSpeed(value)
+                    height.baseHeight = this@LinakDesk.baseHeight
+                    onHeightSpeed(height, speed)
+                }
             }
         }
     }
@@ -170,6 +184,8 @@ class LinakDesk(
         pendingWrites.clear()
         pendingNotifySetup.values.forEach { it.complete(false) }
         pendingNotifySetup.clear()
+        pendingDpgNotify.values.forEach { it.complete(null) }
+        pendingDpgNotify.clear()
     }
 
     private fun requireConnectPermission() {
@@ -182,8 +198,10 @@ class LinakDesk(
 
     /**
      * Connects to the desk, discovers services and enables notifications
-     * on the Reference Output characteristic (height/speed updates).
+     * on the Reference Output characteristic (height/speed updates) and
+     * the DPG characteristic (command responses).
      */
+    @SuppressLint("MissingPermission")
     suspend fun connect(timeoutMs: Long = 15_000): Result<Unit> = runCatching {
         requireConnectPermission()
         withTimeout(timeoutMs) {
@@ -201,6 +219,7 @@ class LinakDesk(
             ) { "Desk does not expose the expected LINAK characteristics" }
 
             enableNotifications(g, referenceOutput!!)
+            enableNotifications(g, dpg!!)
         }
     }
 
@@ -242,12 +261,9 @@ class LinakDesk(
             onLog("User ID: ${LinakProtocol.bytesToHex(userId.toByteArray())}")
         }
 
-        // Base height from controller or from the desk
-        if (baseHeightMm == null) {
-            baseHeight = resolveBaseHeight(g)
-        } else {
-            baseHeight = baseHeightMm
-        }
+        // Base height from controller, or read from the desk, falling back
+        // to the LINAK spec default (620mm) when the desk reports nothing.
+        baseHeight = baseHeightMm ?: resolveBaseHeight(g)
         onLog("Base height: ${baseHeight}mm")
     }
 
@@ -263,28 +279,49 @@ class LinakDesk(
      */
     private suspend fun resolveBaseHeight(g: BluetoothGatt): Int {
         val resp = dpgReadCommand(g, LinakProtocol.DPG_CMD_BASE_OFFSET)
-        return if (resp != null && resp.size >= 3) {
-            (LinakProtocol.decodeUInt16(resp, 1) / 10.0).roundToInt()
-        } else {
-            baseHeight
+        // The response layout is: byte0 = 0x01 (valid marker), byte1 = low
+        // byte of the base offset in 10ths of mm, byte2 = high byte.
+        // Python: struct.unpack("<H", resp[1:])[0] / 10
+        // A zero/invalid response means the desk does not report its base
+        // offset, so fall back to the app's minimum height (650mm).
+        if (resp == null || resp.size < 3 || LinakProtocol.decodeUInt16(resp, 1) == 0) {
+            return Constants.DESK_BASE_HEIGHT_FALLBACK_MM
         }
+        return (LinakProtocol.decodeUInt16(resp, 1) / 10.0).roundToInt()
     }
 
-    private suspend fun dpgReadCommand(g: BluetoothGatt, command: Int): ByteArray? {
+    /**
+     * Runs a DPG command and returns the response data.
+     *
+     * The desk answers DPG commands via **notifications** on the DPG
+     * characteristic, not via a plain read — mirroring the reference
+     * implementation (DPGService.dpg_command in gatt.py). A plain
+     * readCharacteristic() returns stale data (e.g. the capabilities
+     * response), which is why the base height was reported incorrectly.
+     */
+    private suspend fun dpgCommand(g: BluetoothGatt, command: Int, data: ByteArray? = null): ByteArray? {
         val char = dpg ?: throw IllegalStateException("DPG characteristic unavailable")
-        val writeOk = writeCharacteristic(
-            g, char, LinakProtocol.dpgReadCommandBytes(command)
-        )
-        if (!writeOk) return null
-        return readCharacteristic(g, char)
+        val payload = if (data != null) {
+            LinakProtocol.dpgWriteCommandBytes(command, data)
+        } else {
+            LinakProtocol.dpgReadCommandBytes(command)
+        }
+
+        val deferred = kotlinx.coroutines.CompletableDeferred<ByteArray?>()
+        pendingDpgNotify[char.uuid] = deferred
+        val writeOk = writeCharacteristic(g, char, payload)
+        if (!writeOk) {
+            pendingDpgNotify.remove(char.uuid)
+            return null
+        }
+        return withTimeout(10_000) { deferred.await() }
     }
 
-    private suspend fun dpgWriteCommand(g: BluetoothGatt, command: Int, data: ByteArray): Boolean {
-        val char = dpg ?: throw IllegalStateException("DPG characteristic unavailable")
-        return writeCharacteristic(
-            g, char, LinakProtocol.dpgWriteCommandBytes(command, data)
-        )
-    }
+    private suspend fun dpgReadCommand(g: BluetoothGatt, command: Int): ByteArray? =
+        dpgCommand(g, command)
+
+    private suspend fun dpgWriteCommand(g: BluetoothGatt, command: Int, data: ByteArray): Boolean =
+        dpgCommand(g, command, data) != null
 
     @SuppressLint("MissingPermission")
     private suspend fun writeCharacteristic(
@@ -353,8 +390,8 @@ class LinakDesk(
         val char = referenceOutput ?: throw IllegalStateException("Reference Output unavailable")
         val data = readCharacteristic(g, char) ?: throw IllegalStateException("Read failed")
         val (height, speed) = LinakProtocol.decodeHeightSpeed(data)
-        // The desk reports height relative to its base position; the reported
-        // base height must be used for the human conversion, not a stale one.
+        // The desk reports height relative to its base position; refresh the
+        // base height from the desk so the human conversion is always correct.
         height.baseHeight = resolveBaseHeight(g)
         height to speed
     }
@@ -399,6 +436,7 @@ class LinakDesk(
     }
 
     /** Disconnects and closes the GATT client. */
+    @SuppressLint("MissingPermission")
     fun disconnect() {
         scope.coroutineContext.cancelChildren()
         gatt?.let { g ->
