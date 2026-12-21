@@ -14,6 +14,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.edit
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,8 +28,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -46,6 +52,8 @@ import com.example.idasencontroller.ui.theme.IdasenControllerTheme
 
 data class BleDevice(val name: String, val address: String)
 
+data class HeightPreset(val name: String, val heightMm: Int)
+
 
 class MainActivity : ComponentActivity() {
 
@@ -63,6 +71,7 @@ class MainActivity : ComponentActivity() {
     // construction time, so the context is null. Loaded in onCreate instead.
     private var selectedDevice by mutableStateOf<BleDevice?>(null)
     private var heightMm by mutableIntStateOf(0)
+    private val presets = mutableStateListOf<HeightPreset>()
 
     private val permissionLauncher =
         registerForActivityResult(
@@ -87,6 +96,7 @@ class MainActivity : ComponentActivity() {
                     ?.let { BleDevice(name = name, address = it) }
             }
         heightMm = prefs.getInt(KEY_HEIGHT_MM, 0)
+        loadPresets()
 
         setContent {
             IdasenControllerTheme {
@@ -100,6 +110,10 @@ class MainActivity : ComponentActivity() {
                         heightMm = mm
                         prefs.edit { putInt(KEY_HEIGHT_MM, mm) }
                     },
+                    presets = presets,
+                    onSavePreset = ::savePreset,
+                    onPresetSelected = ::selectPreset,
+                    onDeletePreset = ::deletePreset,
                     onScanClick = ::requestPermissionsAndScan,
                     onDeviceSelected = { device ->
                         selectedDevice = device
@@ -216,10 +230,67 @@ class MainActivity : ComponentActivity() {
         private const val KEY_DEVICE_NAME = "last_device_name"
         private const val KEY_DEVICE_ADDRESS = "last_device_address"
         private const val KEY_HEIGHT_MM = "height_mm"
+        private const val KEY_PRESETS = "presets"
 
         // IDASEN desk height limits
         const val MIN_HEIGHT_MM = 650
         const val MAX_HEIGHT_MM = 1250
+    }
+
+    private fun loadPresets() {
+        runCatching {
+            val json = org.json.JSONArray(prefs.getString(KEY_PRESETS, "[]"))
+            for (i in 0 until json.length()) {
+                val obj = json.getJSONObject(i)
+                presets.add(
+                    HeightPreset(
+                        name = obj.getString("name"),
+                        heightMm = obj.getInt("height")
+                    )
+                )
+            }
+        }.onFailure {
+            log("Failed to load presets")
+        }
+    }
+
+    private fun savePresets() {
+        val json = org.json.JSONArray()
+        presets.forEach { preset ->
+            json.put(
+                org.json.JSONObject()
+                    .put("name", preset.name)
+                    .put("height", preset.heightMm)
+            )
+        }
+        prefs.edit { putString(KEY_PRESETS, json.toString()) }
+    }
+
+    private fun savePreset(name: String, heightMm: Int) {
+        val existing = presets.indexOfFirst {
+            it.name.equals(name, ignoreCase = true)
+        }
+        val preset = HeightPreset(name, heightMm)
+        if (existing >= 0) {
+            presets[existing] = preset
+        } else {
+            presets.add(preset)
+        }
+        savePresets()
+        log("Saved preset '$name' (${heightMm}mm)")
+    }
+
+    private fun selectPreset(preset: HeightPreset) {
+        heightMm = preset.heightMm
+        prefs.edit { putInt(KEY_HEIGHT_MM, preset.heightMm) }
+        log("Selected preset '${preset.name}' (${preset.heightMm}mm)")
+        // TODO: move the connected desk to preset.heightMm via LinakDesk.moveTo()
+    }
+
+    private fun deletePreset(preset: HeightPreset) {
+        presets.remove(preset)
+        savePresets()
+        log("Deleted preset '${preset.name}'")
     }
 
     private fun log(message: String) {
@@ -244,10 +315,15 @@ fun DeviceListScreen(
     selectedDevice: BleDevice?,
     heightMm: Int,
     onHeightChanged: (Int) -> Unit,
+    presets: List<HeightPreset>,
+    onSavePreset: (String, Int) -> Unit,
+    onPresetSelected: (HeightPreset) -> Unit,
+    onDeletePreset: (HeightPreset) -> Unit,
     onScanClick: () -> Unit,
     onDeviceSelected: (BleDevice) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -361,6 +437,66 @@ fun DeviceListScreen(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Spacer(Modifier.height(12.dp))
+
+            // Preset creation: name the current height and save it
+            val heightValid = heightMm in MainActivity.MIN_HEIGHT_MM..MainActivity.MAX_HEIGHT_MM
+            Row(
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = presetName,
+                    onValueChange = { presetName = it },
+                    label = { Text("Preset name") },
+                    placeholder = { Text("e.g. Standing") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(Modifier.width(8.dp))
+
+                Button(
+                    onClick = {
+                        onSavePreset(presetName.trim(), heightMm)
+                        presetName = ""
+                    },
+                    enabled = presetName.isNotBlank() && heightValid,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Save preset")
+                }
+            }
+
+            if (presets.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+
+                FlowRow(
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    presets.forEach { preset ->
+                        InputChip(
+                            selected = false,
+                            onClick = { onPresetSelected(preset) },
+                            label = {
+                                Text("${preset.name} · ${preset.heightMm} mm")
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Delete preset '${preset.name}'",
+                                    modifier = Modifier
+                                        .clickable { onDeletePreset(preset) }
+                                        .padding(4.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.weight(1f))
 
