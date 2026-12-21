@@ -62,6 +62,7 @@ fun DeviceListScreen(
     isMoving: Boolean,
     onMoveToClick: () -> Unit,
     onMoveCancelClick: () -> Unit,
+    onGetCurrentHeightClick: () -> Unit,
     onScanClick: () -> Unit,
     onCancelScanClick: () -> Unit,
     onDeviceSelected: (BleDevice) -> Unit
@@ -203,6 +204,21 @@ fun DeviceListScreen(
                     enabled = selectedDevice != null && (heightValid || isMoving)
                 ) {
                     Text(if (isMoving) "Cancel" else "Move to")
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Show current height: connect, read height, disconnect
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = onGetCurrentHeightClick,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Show current height")
                 }
             }
 

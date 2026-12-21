@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
                     isMoving = isMoving,
                     onMoveToClick = ::moveToHeight,
                     onMoveCancelClick = ::cancelMoving,
+                    onGetCurrentHeightClick = ::showCurrentHeight,
                     onScanClick = ::requestPermissionsAndScan,
                     onCancelScanClick = ::cancelScan,
                     onDeviceSelected = { device ->
@@ -177,6 +178,29 @@ class MainActivity : ComponentActivity() {
         linakDesk?.disconnect()
         linakDesk = null
         log("Disconnected from desk")
+    }
+
+    /**
+     * Connects to the desk, reads its current height and disconnects,
+     * then logs the value. Used by the "Show current height" button.
+     */
+    private fun showCurrentHeight() {
+        val selected = selectedDevice
+        if (selected == null) {
+            log("Show height: no device selected")
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                val desk = ensureDesk()
+                val (height, _) = desk.getHeightSpeed().getOrThrow()
+                log("Current height: ${height.human}mm")
+            } catch (e: Exception) {
+                log("Show height failed: ${e.message}")
+            } finally {
+                disconnectDesk()
+            }
+        }
     }
 
     /** Moves the connected desk to the current height value. */
