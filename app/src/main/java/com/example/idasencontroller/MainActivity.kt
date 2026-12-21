@@ -30,10 +30,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -48,7 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import com.example.idasencontroller.linak.LinakDesk
 import com.example.idasencontroller.ui.theme.IdasenControllerTheme
+import kotlinx.coroutines.launch
 
 data class BleDevice(val name: String, val address: String)
 
@@ -72,6 +77,8 @@ class MainActivity : ComponentActivity() {
     private var selectedDevice by mutableStateOf<BleDevice?>(null)
     private var heightMm by mutableIntStateOf(0)
     private val presets = mutableStateListOf<HeightPreset>()
+    private var isMoving by mutableStateOf(false)
+    private var linakDesk: LinakDesk? = null
 
     private val permissionLauncher =
         registerForActivityResult(
@@ -114,8 +121,15 @@ class MainActivity : ComponentActivity() {
                     onSavePreset = ::savePreset,
                     onPresetSelected = ::selectPreset,
                     onDeletePreset = ::deletePreset,
+                    isMoving = isMoving,
+                    onMoveToClick = ::moveToHeight,
                     onScanClick = ::requestPermissionsAndScan,
                     onDeviceSelected = { device ->
+                        if (selectedDevice?.address != device.address) {
+                            // Switching desks: drop the old connection
+                            linakDesk?.disconnect()
+                            linakDesk = null
+                        }
                         selectedDevice = device
                         prefs.edit {
                             putString(KEY_DEVICE_NAME, device.name)
@@ -129,6 +143,63 @@ class MainActivity : ComponentActivity() {
         }
 
         requestPermissionsAndScan()
+    }
+
+    override fun onDestroy() {
+        linakDesk?.disconnect()
+        linakDesk = null
+        super.onDestroy()
+    }
+
+
+    /**
+     * Connects to the selected desk (once) and runs the LINAK
+     * initialise sequence: capabilities, user id and base height.
+     */
+    private suspend fun ensureDesk(): LinakDesk {
+        linakDesk?.let { return it }
+        val selected = selectedDevice
+            ?: throw IllegalStateException("No device selected")
+        val remote = bluetoothAdapter.getRemoteDevice(selected.address)
+        val desk = LinakDesk(
+            device = remote,
+            context = applicationContext,
+            onLog = { log("Desk: $it") },
+            onHeightSpeed = { height, speed ->
+                log("Height:${height.human}mm Speed: ${speed.human}mm/s")
+            }
+        )
+        desk.connect().getOrThrow()
+        desk.initialise().getOrThrow()
+        linakDesk = desk
+        log("Connected to ${selected.name}")
+        return desk
+    }
+
+    /** Moves the connected desk to the current height value. */
+    private fun moveToHeight() {
+        val selected = selectedDevice
+        if (selected == null) {
+            log("Move to: no device selected")
+            return
+        }
+        if (heightMm !in MIN_HEIGHT_MM..MAX_HEIGHT_MM) {
+            log("Move to: invalid height $heightMm mm")
+            return
+        }
+        lifecycleScope.launch {
+            isMoving = true
+            try {
+                val desk = ensureDesk()
+                desk.moveTo(heightMm)
+                    .onSuccess { log("Moved to ${heightMm}mm") }
+                    .onFailure { log("Move failed: ${it.message}") }
+            } catch (e: Exception) {
+                log("Move failed: ${e.message}")
+            } finally {
+                isMoving = false
+            }
+        }
     }
 
 
@@ -319,11 +390,14 @@ fun DeviceListScreen(
     onSavePreset: (String, Int) -> Unit,
     onPresetSelected: (HeightPreset) -> Unit,
     onDeletePreset: (HeightPreset) -> Unit,
+    isMoving: Boolean,
+    onMoveToClick: () -> Unit,
     onScanClick: () -> Unit,
     onDeviceSelected: (BleDevice) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
+    var presetToDelete by remember { mutableStateOf<HeightPreset?>(null) }
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -408,40 +482,54 @@ fun DeviceListScreen(
 
             val heightError = heightMm != 0 &&
                 (heightMm < MainActivity.MIN_HEIGHT_MM || heightMm > MainActivity.MAX_HEIGHT_MM)
+            val heightValid = heightMm in MainActivity.MIN_HEIGHT_MM..MainActivity.MAX_HEIGHT_MM
 
-            OutlinedTextField(
-                value = if (heightMm > 0) heightMm.toString() else "",
-                onValueChange = { input ->
-                    val digits = input.filter { it.isDigit() }.take(4)
-                    val parsed = digits.toIntOrNull() ?: 0
-                    // Ignore keystrokes that would push the value above the max limit,
-                    // so an out-of-range maximum can never be entered.
-                    if (parsed <= MainActivity.MAX_HEIGHT_MM) {
-                        onHeightChanged(parsed)
-                    }
-                },
-                label = { Text("Height (mm)") },
-                placeholder = { Text("${MainActivity.MIN_HEIGHT_MM}–${MainActivity.MAX_HEIGHT_MM}") },
-                singleLine = true,
-                isError = heightError,
-                supportingText = {
-                    if (heightError) {
-                        Text(
-                            "Must be between ${MainActivity.MIN_HEIGHT_MM} and " +
-                                "${MainActivity.MAX_HEIGHT_MM} mm"
-                        )
-                    }
-                },
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                ),
+            Row(
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
-            )
+            ) {
+                OutlinedTextField(
+                    value = if (heightMm > 0) heightMm.toString() else "",
+                    onValueChange = { input ->
+                        val digits = input.filter { it.isDigit() }.take(4)
+                        val parsed = digits.toIntOrNull() ?: 0
+                        // Ignore keystrokes that would push the value above the max limit,
+                        // so an out-of-range maximum can never be entered.
+                        if (parsed <= MainActivity.MAX_HEIGHT_MM) {
+                            onHeightChanged(parsed)
+                        }
+                    },
+                    label = { Text("Height (mm)") },
+                    placeholder = { Text("${MainActivity.MIN_HEIGHT_MM}–${MainActivity.MAX_HEIGHT_MM}") },
+                    singleLine = true,
+                    isError = heightError,
+                    supportingText = {
+                        if (heightError) {
+                            Text(
+                                "Must be between ${MainActivity.MIN_HEIGHT_MM} and " +
+                                    "${MainActivity.MAX_HEIGHT_MM} mm"
+                            )
+                        }
+                    },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(Modifier.width(8.dp))
+
+                Button(
+                    onClick = onMoveToClick,
+                    enabled = selectedDevice != null && heightValid && !isMoving
+                ) {
+                    Text(if (isMoving) "Moving..." else "Move to")
+                }
+            }
 
             Spacer(Modifier.height(12.dp))
 
             // Preset creation: name the current height and save it
-            val heightValid = heightMm in MainActivity.MIN_HEIGHT_MM..MainActivity.MAX_HEIGHT_MM
             Row(
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -489,13 +577,42 @@ fun DeviceListScreen(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Delete preset '${preset.name}'",
                                     modifier = Modifier
-                                        .clickable { onDeletePreset(preset) }
+                                        .clickable { presetToDelete = preset }
                                         .padding(4.dp)
                                 )
                             }
                         )
                     }
                 }
+            }
+
+            // Confirmation modal so presets are not deleted accidentally
+            presetToDelete?.let { preset ->
+                AlertDialog(
+                    onDismissRequest = { presetToDelete = null },
+                    title = { Text("Delete preset?") },
+                    text = {
+                        Text(
+                            "Are you sure you want to delete " +
+                                "'${preset.name}' (${preset.heightMm} mm)?"
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                onDeletePreset(preset)
+                                presetToDelete = null
+                            }
+                        ) {
+                            Text("Delete")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { presetToDelete = null }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
             }
 
             Spacer(Modifier.weight(1f))
