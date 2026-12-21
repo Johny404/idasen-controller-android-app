@@ -356,14 +356,14 @@ class LinakDesk(
         val char = referenceInput ?: throw IllegalStateException("Reference Input unavailable")
 
         val initial = getHeightSpeed().getOrThrow().first
-        if (initial.human == targetHeightMm) return@runCatching
+        initial.baseHeight = this.baseHeight
+        val targetValue = Height.fromHuman(targetHeightMm, baseHeight).value
+        if (initial.value == targetValue) return@runCatching
 
         wakeup().getOrThrow()
         stop().getOrThrow()
 
-        val data = LinakProtocol.encodeHeight(
-            Height.fromHuman(targetHeightMm, baseHeight).value
-        )
+        val data = LinakProtocol.encodeHeight(targetValue)
 
         while (true) {
             writeCharacteristic(g, char, data)
