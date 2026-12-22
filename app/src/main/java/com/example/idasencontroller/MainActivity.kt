@@ -14,6 +14,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.edit
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
@@ -36,6 +38,10 @@ class MainActivity : ComponentActivity() {
 
     private val prefs by lazy {
         getSharedPreferences(Constants.PREFS_NAME, MODE_PRIVATE)
+    }
+
+    private val settingsRepository by lazy {
+        SettingsRepository(applicationContext)
     }
 
     // NOTE: must not be initialized here — the Activity is not attached yet at
@@ -67,6 +73,14 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private val presetImportLauncher =
+        registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts
+                .GetContent()
+        ) { uri ->
+            uri?.let { importPresetsFromUri(it) }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -80,7 +94,10 @@ class MainActivity : ComponentActivity() {
         loadPresets()
 
         setContent {
-            IdasenControllerTheme {
+            val settings by settingsRepository.settings.collectAsState()
+            var showSettings by rememberSaveable { mutableStateOf(false) }
+
+            IdasenControllerTheme(theme = settings.theme) {
                 DeviceListScreen(
                     devices = devices,
                     logs = logs,
@@ -113,9 +130,29 @@ class MainActivity : ComponentActivity() {
                             putString(Constants.KEY_DEVICE_ADDRESS, device.address)
                         }
                         log("Selected ${device.name}, address ${device.address}")
-                        // Use device.address here
-                    }
+                    },
+                    onSettingsClick = { showSettings = true },
+                    terminalSettings = settings
                 )
+
+                if (showSettings) {
+                    SettingsScreen(
+                        settings = settings,
+                        presetCount = presets.size,
+                        onThemeSelected = settingsRepository::setTheme,
+                        onTerminalTextChanged = settingsRepository::setTerminalText,
+                        onTerminalBackgroundChanged = settingsRepository::setTerminalBackground,
+                        onTerminalTextSizeChanged = settingsRepository::setTerminalTextSize,
+                        onTerminalFontSelected = settingsRepository::setTerminalFont,
+                        onTerminalBufferChanged = ::setLogBuffer,
+                        onExportPresets = ::exportPresets,
+                        onImportPresets = {
+                            showSettings = false
+                            presetImportLauncher.launch("application/json")
+                        },
+                        onDismiss = { showSettings = false }
+                    )
+                }
             }
         }
 
@@ -423,7 +460,75 @@ class MainActivity : ComponentActivity() {
         log("Deleted preset '${preset.name}'")
     }
 
+    /**
+     * Exports the current presets as a JSON file via the system share
+     * sheet (ACTION_SEND with text/plain).
+     */
+    private fun exportPresets() {
+        if (presets.isEmpty()) {
+            log("Export: no presets to export")
+            return
+        }
+        val json = org.json.JSONArray()
+        presets.forEach { preset ->
+            json.put(
+                org.json.JSONObject()
+                    .put("name", preset.name)
+                    .put("height", preset.heightMm)
+            )
+        }
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "Idasen presets")
+            putExtra(android.content.Intent.EXTRA_TEXT, json.toString())
+        }
+        startActivity(android.content.Intent.createChooser(intent, "Export presets"))
+        log("Exported ${presets.size} preset(s)")
+    }
+
+    /** Imports presets from a JSON file selected via the system picker. */
+    private fun importPresetsFromUri(uri: android.net.Uri) {
+        runCatching {
+            val text = contentResolver.openInputStream(uri)
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                ?: throw IllegalStateException("Cannot read file")
+            val json = org.json.JSONArray(text)
+            var imported = 0
+            for (i in 0 until json.length()) {
+                val obj = json.getJSONObject(i)
+                val name = obj.getString("name")
+                val heightMm = obj.getInt("height")
+                if (heightMm in Constants.MIN_HEIGHT_MM..Constants.MAX_HEIGHT_MM) {
+                    val existing = presets.indexOfFirst {
+                        it.name.equals(name, ignoreCase = true)
+                    }
+                    val preset = HeightPreset(name, heightMm)
+                    if (existing >= 0) {
+                        presets[existing] = preset
+                    } else {
+                        presets.add(preset)
+                    }
+                    imported++
+                } else {
+                    log("Import: skipping '$name' (${heightMm}mm) - out of range")
+                }
+            }
+            savePresets()
+            log("Imported $imported preset(s)")
+        }.onFailure {
+            log("Import failed: ${it.message}")
+        }
+    }
+
+    /** Applies the user-configured terminal buffer size. */
+    private fun setLogBuffer(entries: Int) {
+        // Trim existing logs down to the new buffer size immediately.
+        while (logs.size > entries) logs.removeAt(0)
+    }
+
     private fun log(message: String) {
+        val buffer = settingsRepository.settings.value.terminalBuffer
         runOnUiThread {
             val time = java.text.SimpleDateFormat(
                 "HH:mm:ss",
@@ -431,7 +536,9 @@ class MainActivity : ComponentActivity() {
             ).format(java.util.Date())
 
             logs.add("[$time] $message")
-            if (logs.size > Constants.MAX_LOG_ENTRIES) logs.removeAt(0)
+            if (logs.size > buffer) {
+                while (logs.size > buffer) logs.removeAt(0)
+            }
         }
     }
 }

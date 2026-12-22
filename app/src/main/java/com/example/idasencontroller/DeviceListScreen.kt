@@ -19,8 +19,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,7 +68,9 @@ fun DeviceListScreen(
     onGetCurrentHeightClick: () -> Unit,
     onScanClick: () -> Unit,
     onCancelScanClick: () -> Unit,
-    onDeviceSelected: (BleDevice) -> Unit
+    onDeviceSelected: (BleDevice) -> Unit,
+    onSettingsClick: () -> Unit,
+    terminalSettings: AppSettings = AppSettings()
 ) {
     var expanded by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
@@ -96,6 +101,16 @@ fun DeviceListScreen(
                     CircularProgressIndicator(
                         modifier = Modifier.size(24.dp),
                         strokeWidth = 2.dp
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                // Settings button opens the settings bottom sheet
+                IconButton(onClick = onSettingsClick) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Open settings"
                     )
                 }
             }
@@ -352,14 +367,15 @@ fun DeviceListScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .background(Color(0xFF111111))
+                    .background(terminalSettings.terminalBackground)
                     .padding(8.dp)
             ) {
                 items(logs) { line ->
                     Text(
                         text = line,
-                        color = Color(0xFF80FF80),
-                        style = MaterialTheme.typography.bodySmall
+                        color = terminalSettings.terminalText,
+                        fontFamily = terminalSettings.terminalFont.family,
+                        fontSize = terminalSettings.terminalTextSize.sp
                     )
                 }
             }

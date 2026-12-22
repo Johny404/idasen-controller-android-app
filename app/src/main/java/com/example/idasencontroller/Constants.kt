@@ -10,6 +10,20 @@ object Constants {
     const val KEY_HEIGHT_MM = "height_mm"
     const val KEY_PRESETS = "presets"
 
+    // --- Settings ---
+    /** Theme preference: system, light, or dark. */
+    const val KEY_THEME = "settings_theme"
+    /** Terminal text color as ARGB int. */
+    const val KEY_TERMINAL_TEXT_COLOR = "settings_terminal_text_color"
+    /** Terminal background color as ARGB int. */
+    const val KEY_TERMINAL_BG_COLOR = "settings_terminal_bg_color"
+    /** Terminal text size in sp. */
+    const val KEY_TERMINAL_TEXT_SIZE = "settings_terminal_text_size"
+    /** Terminal font family name (Default, Serif, Monospace, Cursive). */
+    const val KEY_TERMINAL_FONT = "settings_terminal_font"
+    /** Maximum number of buffered terminal log lines. */
+    const val KEY_TERMINAL_BUFFER = "settings_terminal_buffer"
+
     // --- IDASEN desk height limits (mm, floor-referenced) ---
     // The desk reports heights relative to its base (620mm at lowest,
     // 1270mm at highest per LINAK spec), so these are the usable limits.

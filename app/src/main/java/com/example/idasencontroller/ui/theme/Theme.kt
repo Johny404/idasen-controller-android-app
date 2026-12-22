@@ -56,3 +56,27 @@ fun IdasenControllerTheme(
         content = content
     )
 }
+
+/**
+ * Theme wrapper that resolves a [ThemePreference] (System/Light/Dark)
+ * into the darkTheme flag and delegates to [IdasenControllerTheme].
+ */
+@Composable
+fun IdasenControllerTheme(
+    theme: com.example.idasencontroller.ThemePreference,
+    // Dynamic color is available on Android 12+
+    dynamicColor: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (theme) {
+        com.example.idasencontroller.ThemePreference.SYSTEM -> systemDark
+        com.example.idasencontroller.ThemePreference.LIGHT -> false
+        com.example.idasencontroller.ThemePreference.DARK -> true
+    }
+    IdasenControllerTheme(
+        darkTheme = darkTheme,
+        dynamicColor = dynamicColor,
+        content = content
+    )
+}
