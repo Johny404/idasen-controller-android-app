@@ -157,7 +157,9 @@ class MainActivity : ComponentActivity() {
                             onImportPresets = {
                                 showSettings = false
                                 presetImportLauncher.launch("application/json")
-                            }
+                            },
+                            onExportClipboard = ::exportPresetsToClipboard,
+                            onImportClipboard = ::importPresetsFromClipboard
                         ),
                         onBack = { showSettings = false }
                     )
@@ -552,6 +554,19 @@ class MainActivity : ComponentActivity() {
         log("Deleted preset '${preset.name}'")
     }
 
+    /** Serializes the current presets to a JSON array string. */
+    private fun presetsJson(): String {
+        val json = org.json.JSONArray()
+        presets.forEach { preset ->
+            json.put(
+                org.json.JSONObject()
+                    .put("name", preset.name)
+                    .put("height", preset.heightMm)
+            )
+        }
+        return json.toString()
+    }
+
     /**
      * Exports the current presets as a JSON file via the system share
      * sheet (ACTION_SEND with text/plain).
@@ -561,21 +576,27 @@ class MainActivity : ComponentActivity() {
             log("Export: no presets to export")
             return
         }
-        val json = org.json.JSONArray()
-        presets.forEach { preset ->
-            json.put(
-                org.json.JSONObject()
-                    .put("name", preset.name)
-                    .put("height", preset.heightMm)
-            )
-        }
+        val jsonText = presetsJson()
         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
             type = "application/json"
             putExtra(android.content.Intent.EXTRA_SUBJECT, "Idasen presets")
-            putExtra(android.content.Intent.EXTRA_TEXT, json.toString())
+            putExtra(android.content.Intent.EXTRA_TEXT, jsonText)
         }
         startActivity(android.content.Intent.createChooser(intent, "Export presets"))
         log("Exported ${presets.size} preset(s)")
+    }
+
+    /** Copies the presets JSON to the system clipboard. */
+    private fun exportPresetsToClipboard() {
+        if (presets.isEmpty()) {
+            log("Export: no presets to export")
+            return
+        }
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(
+            android.content.ClipData.newPlainText("Idasen presets", presetsJson())
+        )
+        log("Presets copied to clipboard")
     }
 
     /** Imports presets from a JSON file selected via the system picker. */
@@ -585,6 +606,30 @@ class MainActivity : ComponentActivity() {
                 ?.bufferedReader()
                 ?.use { it.readText() }
                 ?: throw IllegalStateException("Cannot read file")
+            importPresetsJson(text)
+        }.onFailure {
+            log("Import failed: ${it.message}")
+        }
+    }
+
+    /** Imports presets from the JSON text on the system clipboard. */
+    private fun importPresetsFromClipboard() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = clipboard.primaryClip ?: run {
+            log("Import: clipboard is empty")
+            return
+        }
+        val text = if (clip.itemCount > 0) clip.getItemAt(0).coerceToText(this).toString() else ""
+        if (text.isBlank()) {
+            log("Import: clipboard is empty")
+            return
+        }
+        importPresetsJson(text)
+    }
+
+    /** Parses preset JSON and merges it into the current preset list. */
+    private fun importPresetsJson(text: String) {
+        runCatching {
             val json = org.json.JSONArray(text)
             var imported = 0
             for (i in 0 until json.length()) {

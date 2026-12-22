@@ -52,7 +52,9 @@ data class SettingsCallbacks(
     val onTerminalFontSelected: (TerminalFont) -> Unit,
     val onTerminalBufferChanged: (Int) -> Unit,
     val onExportPresets: () -> Unit,
-    val onImportPresets: () -> Unit
+    val onImportPresets: () -> Unit,
+    val onExportClipboard: () -> Unit,
+    val onImportClipboard: () -> Unit
 )
 
 /**
@@ -365,6 +367,26 @@ private fun PresetsSettingsPage(
                     onClick = callbacks.onImportPresets
                 ) {
                     Text("Import")
+                }
+            }
+
+            Text(
+                "Clipboard",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Button(
+                    onClick = callbacks.onExportClipboard,
+                    enabled = presetCount > 0
+                ) {
+                    Text("Copy to clipboard")
+                }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = callbacks.onImportClipboard
+                ) {
+                    Text("Paste from clipboard")
                 }
             }
         }
