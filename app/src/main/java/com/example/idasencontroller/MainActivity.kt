@@ -81,6 +81,19 @@ class MainActivity : ComponentActivity() {
             uri?.let { importPresetsFromUri(it) }
         }
 
+    /** Handles the result of the "enable Bluetooth" system request. */
+    private val bluetoothEnableLauncher =
+        registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts
+                .StartActivityForResult()
+        ) { result ->
+            if (result.resultCode == RESULT_OK) {
+                log("Bluetooth enabled")
+            } else {
+                log("Bluetooth enable request declined")
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -96,6 +109,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by settingsRepository.settings.collectAsState()
             var showSettings by rememberSaveable { mutableStateOf(false) }
+            // Show the modal when Bluetooth is off (adapter missing or disabled)
+            var showBluetoothDialog by rememberSaveable {
+                mutableStateOf(
+                    bluetoothAdapter == null || !bluetoothAdapter.isEnabled
+                )
+            }
 
             IdasenControllerTheme(theme = settings.theme) {
                 DeviceListScreen(
@@ -151,6 +170,46 @@ class MainActivity : ComponentActivity() {
                             presetImportLauncher.launch("application/json")
                         },
                         onDismiss = { showSettings = false }
+                    )
+                }
+
+                // Modal shown when Bluetooth is disabled — the app cannot
+                // scan or connect until Bluetooth is enabled.
+                if (showBluetoothDialog) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showBluetoothDialog = false },
+                        title = { androidx.compose.material3.Text("Bluetooth is disabled") },
+                        text = {
+                            androidx.compose.material3.Text(
+                                "Bluetooth must be enabled to scan for and " +
+                                    "connect to the desk."
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    // ACTION_REQUEST_ENABLE is not a public
+                                    // constant, so open the Bluetooth settings
+                                    // page where the user can toggle it on.
+                                    bluetoothEnableLauncher.launch(
+                                        android.content.Intent(
+                                            android.provider.Settings
+                                                .ACTION_BLUETOOTH_SETTINGS
+                                        )
+                                    )
+                                    showBluetoothDialog = false
+                                }
+                            ) {
+                                androidx.compose.material3.Text("Enable Bluetooth")
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = { showBluetoothDialog = false }
+                            ) {
+                                androidx.compose.material3.Text("Close")
+                            }
+                        }
                     )
                 }
             }
