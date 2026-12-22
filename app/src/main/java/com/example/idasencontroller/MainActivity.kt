@@ -132,7 +132,36 @@ class MainActivity : ComponentActivity() {
             val settings by settingsRepository.settings.collectAsState()
             var showSettings by rememberSaveable { mutableStateOf(false) }
 
+            // System back button closes the settings page
+            if (showSettings) {
+                androidx.activity.compose.BackHandler {
+                    showSettings = false
+                }
+            }
+
             IdasenControllerTheme(theme = settings.theme) {
+                if (showSettings) {
+                    // Settings replaces the main screen as a full page with
+                    // three sub-pages (Theme, Terminal, Export/Import).
+                    SettingsScreen(
+                        settings = settings,
+                        presetCount = presets.size,
+                        callbacks = SettingsCallbacks(
+                            onThemeSelected = settingsRepository::setTheme,
+                            onTerminalTextChanged = settingsRepository::setTerminalText,
+                            onTerminalBackgroundChanged = settingsRepository::setTerminalBackground,
+                            onTerminalTextSizeChanged = settingsRepository::setTerminalTextSize,
+                            onTerminalFontSelected = settingsRepository::setTerminalFont,
+                            onTerminalBufferChanged = ::setLogBuffer,
+                            onExportPresets = ::exportPresets,
+                            onImportPresets = {
+                                showSettings = false
+                                presetImportLauncher.launch("application/json")
+                            }
+                        ),
+                        onBack = { showSettings = false }
+                    )
+                } else {
                 DeviceListScreen(
                     devices = devices,
                     logs = logs,
@@ -169,24 +198,6 @@ class MainActivity : ComponentActivity() {
                     onSettingsClick = { showSettings = true },
                     terminalSettings = settings
                 )
-
-                if (showSettings) {
-                    SettingsScreen(
-                        settings = settings,
-                        presetCount = presets.size,
-                        onThemeSelected = settingsRepository::setTheme,
-                        onTerminalTextChanged = settingsRepository::setTerminalText,
-                        onTerminalBackgroundChanged = settingsRepository::setTerminalBackground,
-                        onTerminalTextSizeChanged = settingsRepository::setTerminalTextSize,
-                        onTerminalFontSelected = settingsRepository::setTerminalFont,
-                        onTerminalBufferChanged = ::setLogBuffer,
-                        onExportPresets = ::exportPresets,
-                        onImportPresets = {
-                            showSettings = false
-                            presetImportLauncher.launch("application/json")
-                        },
-                        onDismiss = { showSettings = false }
-                    )
                 }
 
                 // Modal shown when Bluetooth is disabled — the app cannot
