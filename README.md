@@ -1,11 +1,5 @@
 # Idasen Controller (Android)
 
-## TODO List
-
-1. [ ] Added settings menu.
-2. [ ] Ability to set theme in settings menu
-3. [ ] Ability to Export/Import presets.
-
 An Android app for controlling LINAK desks (e.g. IDASEN standing desk) over Bluetooth Low Energy.
 
 ## Features
