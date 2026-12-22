@@ -55,6 +55,25 @@ class MainActivity : ComponentActivity() {
     /** Whether a scan should start once Bluetooth permissions are granted. */
     private var scanAfterPermissions = false
 
+    /**
+     * Whether the "Bluetooth is disabled" modal is shown. Set from callbacks
+     * (scan/move clicks) as well as at startup when Bluetooth is off.
+     */
+    private var showBluetoothDialog by mutableStateOf(false)
+
+    /** True when the Bluetooth adapter is available and enabled. */
+    private fun isBluetoothEnabled(): Boolean =
+        bluetoothAdapter != null && bluetoothAdapter.isEnabled == true
+
+    /** Shows the Bluetooth-disabled modal instead of logging to the terminal. */
+    private fun requireBluetoothEnabled(): Boolean {
+        if (!isBluetoothEnabled()) {
+            showBluetoothDialog = true
+            return false
+        }
+        return true
+    }
+
     private val scanTimeoutHandler = Handler(Looper.getMainLooper())
     private var scanStopRunnable: Runnable? = null
 
@@ -106,15 +125,12 @@ class MainActivity : ComponentActivity() {
         heightMm = prefs.getInt(Constants.KEY_HEIGHT_MM, 0)
         loadPresets()
 
+        // Show the modal when Bluetooth is off (adapter missing or disabled)
+        showBluetoothDialog = !isBluetoothEnabled()
+
         setContent {
             val settings by settingsRepository.settings.collectAsState()
             var showSettings by rememberSaveable { mutableStateOf(false) }
-            // Show the modal when Bluetooth is off (adapter missing or disabled)
-            var showBluetoothDialog by rememberSaveable {
-                mutableStateOf(
-                    bluetoothAdapter == null || !bluetoothAdapter.isEnabled
-                )
-            }
 
             IdasenControllerTheme(theme = settings.theme) {
                 DeviceListScreen(
@@ -286,6 +302,8 @@ class MainActivity : ComponentActivity() {
             log("Show height: no device selected")
             return
         }
+        // Show the Bluetooth-disabled modal instead of logging if BT is off.
+        if (!requireBluetoothEnabled()) return
         lifecycleScope.launch {
             try {
                 val desk = ensureDesk()
@@ -306,6 +324,8 @@ class MainActivity : ComponentActivity() {
             log("Move to: no device selected")
             return
         }
+        // Show the Bluetooth-disabled modal instead of logging if BT is off.
+        if (!requireBluetoothEnabled()) return
         if (heightMm !in Constants.MIN_HEIGHT_MM..Constants.MAX_HEIGHT_MM) {
             log("Move to: invalid height $heightMm mm")
             return
@@ -332,6 +352,8 @@ class MainActivity : ComponentActivity() {
 
     /** Requests Bluetooth permissions, then scans (used by the Scan button). */
     private fun requestPermissionsAndScan() {
+        // Show the Bluetooth-disabled modal instead of logging if BT is off.
+        if (!requireBluetoothEnabled()) return
         scanAfterPermissions = true
         requestPermissions()
     }
