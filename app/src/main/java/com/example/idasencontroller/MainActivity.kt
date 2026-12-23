@@ -100,6 +100,15 @@ class MainActivity : ComponentActivity() {
             uri?.let { importPresetsFromUri(it) }
         }
 
+    /** Requests the notification permission so widget result notifications can show. */
+    private val notificationsLauncher =
+        registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts
+                .RequestPermission()
+        ) { granted ->
+            if (!granted) log("Notification permission denied")
+        }
+
     /** Handles the result of the "enable Bluetooth" system request. */
     private val bluetoothEnableLauncher =
         registerForActivityResult(
@@ -196,6 +205,8 @@ class MainActivity : ComponentActivity() {
                             putString(Constants.KEY_DEVICE_ADDRESS, device.address)
                         }
                         log("Selected ${device.name}, address ${device.address}")
+                        // The widget shows the device name, so refresh it.
+                        refreshWidget()
                     },
                     onSettingsClick = { showSettings = true },
                     terminalSettings = settings
@@ -250,6 +261,21 @@ class MainActivity : ComponentActivity() {
             log("Using saved device: ${selectedDevice?.name}")
             requestPermissionsOnly()
         }
+
+        // Request notification permission so widget move-result notifications
+        // can be shown (required on API 33+).
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    /** Refreshes the home screen widget after preset or device changes. */
+    private fun refreshWidget() {
+        lifecycleScope.launch {
+            com.example.idasencontroller.widget.DeskWidget.refresh(applicationContext)
+        }
     }
 
     override fun onDestroy() {
@@ -267,17 +293,15 @@ class MainActivity : ComponentActivity() {
         linakDesk?.let { return it }
         val selected = selectedDevice
             ?: throw IllegalStateException("No device selected")
-        val remote = bluetoothAdapter.getRemoteDevice(selected.address)
-        val desk = LinakDesk(
-            device = remote,
+        val desk = com.example.idasencontroller.linak.DeskConnector.connect(
+            adapter = bluetoothAdapter,
             context = applicationContext,
+            device = selected,
             onLog = { log("Desk: $it") },
             onHeightSpeed = { height, speed ->
                 log("Height:${height.human}mm Speed: ${speed.human}mm/s")
             }
         )
-        desk.connect().getOrThrow()
-        desk.initialise().getOrThrow()
         linakDesk = desk
         log("Connected to ${selected.name}")
         return desk
@@ -525,6 +549,8 @@ class MainActivity : ComponentActivity() {
             )
         }
         prefs.edit { putString(Constants.KEY_PRESETS, json.toString()) }
+        // Keep the home screen widget in sync with saved presets.
+        refreshWidget()
     }
 
     private fun savePreset(name: String, heightMm: Int) {

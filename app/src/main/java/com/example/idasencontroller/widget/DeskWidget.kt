@@ -1,0 +1,126 @@
+package com.example.idasencontroller.widget
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.LocalContext
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.updateAll
+import androidx.glance.background
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Column
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.padding
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import com.example.idasencontroller.Constants
+import org.json.JSONArray
+
+/** Action broadcast when a widget preset row is tapped. */
+const val ACTION_PRESET_TAP = "com.example.idasencontroller.WIDGET_PRESET_TAP"
+
+/** Extra carrying the target height in mm for the preset tap. */
+const val EXTRA_PRESET_HEIGHT_MM = "preset_height_mm"
+
+/**
+ * Home screen widget showing the controlled device name and the saved
+ * presets. Tapping a preset broadcasts [ACTION_PRESET_TAP] which starts
+ * DeskMoveService to move the desk.
+ */
+class DeskWidget : GlanceAppWidget() {
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val prefs = context.getSharedPreferences(
+            Constants.PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        val deviceName = prefs.getString(Constants.KEY_DEVICE_NAME, null) ?: "No device"
+        val presets = readPresets(prefs)
+
+        provideContent {
+            DeskWidgetContent(deviceName = deviceName, presets = presets)
+        }
+    }
+
+    private fun readPresets(prefs: android.content.SharedPreferences): List<PresetEntry> {
+        return runCatching {
+            val json = JSONArray(prefs.getString(Constants.KEY_PRESETS, "[]"))
+            (0 until json.length()).map { i ->
+                val obj = json.getJSONObject(i)
+                PresetEntry(obj.getString("name"), obj.getInt("height"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    companion object {
+        /** Refreshes the widget on the home screen. */
+        suspend fun refresh(context: Context) {
+            DeskWidget().updateAll(context)
+        }
+    }
+}
+
+/** A single preset shown as a tappable row in the widget. */
+data class PresetEntry(val name: String, val heightMm: Int)
+
+/** Widget receiver registered in the manifest. */
+class DeskWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = DeskWidget()
+}
+
+/** Widget content: device name header followed by preset rows. */
+@Composable
+private fun DeskWidgetContent(deviceName: String, presets: List<PresetEntry>) {
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .background(Color(0xFF111111))
+            .padding(8.dp),
+        verticalAlignment = Alignment.Vertical.Top
+    ) {
+        // Device name header so the user knows which desk is controlled.
+        Text(
+            text = deviceName,
+            style = TextStyle(fontWeight = FontWeight.Bold)
+        )
+
+        if (presets.isEmpty()) {
+            Text(text = "No presets saved")
+        } else {
+            val context = LocalContext.current
+            presets.forEach { preset ->
+                val tapIntent = Intent(context, PresetTapReceiver::class.java).apply {
+                    action = ACTION_PRESET_TAP
+                    putExtra(EXTRA_PRESET_HEIGHT_MM, preset.heightMm)
+                }
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    preset.heightMm,
+                    tapIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                // Explicit key so each row's click lambda stays distinct in the loop.
+                key(preset.heightMm) {
+                    Text(
+                        text = "${preset.name} · ${preset.heightMm} mm",
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clickable { pendingIntent.send() }
+                    )
+                }
+            }
+        }
+    }
+}

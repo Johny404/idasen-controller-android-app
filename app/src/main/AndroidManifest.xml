@@ -5,6 +5,9 @@
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -26,6 +29,33 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Home screen widget: shows device name and saved presets -->
+        <receiver
+            android:name=".widget.DeskWidgetReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/desk_widget_info" />
+        </receiver>
+
+        <!-- Receives preset taps from the widget and starts the move service -->
+        <receiver
+            android:name=".widget.PresetTapReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.idasencontroller.WIDGET_PRESET_TAP" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Foreground service performing the BLE move in the background -->
+        <service
+            android:name=".widget.DeskMoveService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 
 </manifest>
