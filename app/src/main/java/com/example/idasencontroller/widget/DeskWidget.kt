@@ -24,6 +24,7 @@ import androidx.glance.layout.padding
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import com.example.idasencontroller.Constants
 import org.json.JSONArray
 
@@ -90,13 +91,22 @@ private fun DeskWidgetContent(deviceName: String, presets: List<PresetEntry>) {
         verticalAlignment = Alignment.Vertical.Top
     ) {
         // Device name header so the user knows which desk is controlled.
+        // Explicit light colors are required: Glance's default text color
+        // resolves dark in the widget context and would be invisible on the
+        // dark background.
         Text(
             text = deviceName,
-            style = TextStyle(fontWeight = FontWeight.Bold)
+            style = TextStyle(
+                fontWeight = FontWeight.Bold,
+                color = ColorProvider(Color(0xFF80FF80))
+            )
         )
 
         if (presets.isEmpty()) {
-            Text(text = "No presets saved")
+            Text(
+                text = "No presets saved",
+                style = TextStyle(color = ColorProvider(Color(0xFF808080)))
+            )
         } else {
             val context = LocalContext.current
             presets.forEach { preset ->
@@ -117,7 +127,8 @@ private fun DeskWidgetContent(deviceName: String, presets: List<PresetEntry>) {
                         modifier = GlanceModifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
-                            .clickable { pendingIntent.send() }
+                            .clickable { pendingIntent.send() },
+                        style = TextStyle(color = ColorProvider(Color(0xFFFFFFFF)))
                     )
                 }
             }
