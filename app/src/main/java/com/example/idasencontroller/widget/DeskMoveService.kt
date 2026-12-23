@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import androidx.core.content.edit
 import com.example.idasencontroller.Constants
 import com.example.idasencontroller.linak.DeskConnector
 import kotlinx.coroutines.CoroutineScope
@@ -57,7 +58,18 @@ class DeskMoveService : android.app.Service(), CoroutineScope {
                 desk = DeskConnector.connect(
                     adapter = adapter,
                     context = applicationContext,
-                    device = device
+                    device = device,
+                    onHeightSpeed = { height, speed ->
+                        // Persist the latest values so the widget can show
+                        // height/speed below the move button.
+                        getSharedPreferences(
+                            Constants.PREFS_NAME,
+                            MODE_PRIVATE
+                        ).edit {
+                            putInt(Constants.KEY_LAST_HEIGHT_MM, height.human)
+                            putFloat(Constants.KEY_LAST_SPEED_MM_S, speed.human.toFloat())
+                        }
+                    }
                 )
                 desk.moveTo(heightMm)
                     .onSuccess {
@@ -82,6 +94,8 @@ class DeskMoveService : android.app.Service(), CoroutineScope {
                 )
             } finally {
                 desk?.disconnect()
+                // Refresh the widget so the height/speed display updates.
+                launch { DeskWidget.refresh(applicationContext) }
                 stopSelf()
             }
         }

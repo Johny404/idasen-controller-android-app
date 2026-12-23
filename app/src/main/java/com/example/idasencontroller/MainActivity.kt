@@ -300,6 +300,12 @@ class MainActivity : ComponentActivity() {
             onLog = { log("Desk: $it") },
             onHeightSpeed = { height, speed ->
                 log("Height:${height.human}mm Speed: ${speed.human}mm/s")
+                // Persist the latest values so the home screen widget can
+                // show them below the move button.
+                prefs.edit {
+                    putInt(Constants.KEY_LAST_HEIGHT_MM, height.human)
+                    putFloat(Constants.KEY_LAST_SPEED_MM_S, speed.human.toFloat())
+                }
             }
         )
         linakDesk = desk

@@ -10,6 +10,18 @@ object Constants {
     const val KEY_HEIGHT_MM = "height_mm"
     const val KEY_PRESETS = "presets"
 
+    // --- Widget ---
+    /** Index of the preset currently selected in the widget. */
+    const val KEY_SELECTED_PRESET_INDEX = "widget_selected_preset_index"
+    /** Timestamp (ms) until which the widget move button is armed. */
+    const val KEY_MOVE_ARMED_UNTIL = "widget_move_armed_until"
+
+    /** Last reported desk height in mm (updated during moves). */
+    const val KEY_LAST_HEIGHT_MM = "last_height_mm"
+
+    /** Last reported desk speed in mm/s (updated during moves). */
+    const val KEY_LAST_SPEED_MM_S = "last_speed_mm_s"
+
     // --- Settings ---
     /** Theme preference: system, light, or dark. */
     const val KEY_THEME = "settings_theme"
